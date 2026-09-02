@@ -31,6 +31,37 @@ public:
 
   ~LibMeshManager() override = default;
 
+  // Backend methods
+
+  //! \brief Map ID spaces into indices for ordered access by downstream applications
+  void map_id_spaces();
+
+
+  //! \brief Set a custom mapping of elements to subdomain IDs, overriding the mesh's subdomain IDs
+  void set_subdomain_mapping(const std::unordered_map<MeshID, MeshID>& mapping);
+
+  //! \brief Determine the subdomain ID for a given element, using either the provided mapping or the mesh's subdomain IDs
+  MeshID determine_element_subdomain(MeshID element) const;
+
+  //! Discover element faces on subdomain interfaces.
+  void discover_surface_elements();
+
+  //! Validate that explicit sideset faces are represented by discovered
+  //! interface sets and record the corresponding interface associations.
+  void map_sidesets_to_discovered_interfaces();
+
+  //! Create surfaces for explicit sidesets, splitting them by discovered
+  //! interface set when needed, and then create any remaining implicit
+  //! interface surfaces that were not covered by sidesets.
+  void create_surfaces_from_sidesets_and_interfaces();
+
+  //! The "natural" orientation of triangle normals is dependent on the element
+  //! used to defined the SidePair objects we use for unique identification of faces.
+  //! This method ensures that the normals are consistent for each sideset and sets
+  //! the senses of the parent volumes (mesh blocks) for each surface, updating
+  //! curent SidePair objects to do so if necessary.
+  void determine_surface_senses();
+
   // Interface methods
   MeshLibrary mesh_library() const override { return MeshLibrary::LIBMESH; }
 
@@ -276,6 +307,9 @@ private:
 
   //! Mapping of surfaces to the volumes on either side. Volumes are ordered
   int32_t next_sidepair_id_ {1}; //!< Next available sidepair ID, starts at one
+
+  //! Custom domain mapping of elements to subdomain IDs. If not provided, the subdomain IDs on the mesh object will be used.
+  std::unordered_map<MeshID, MeshID> element_subdomain_map_;
 };
 
 struct LibMeshElementFaceAccessor : public ElementFaceAccessor {
