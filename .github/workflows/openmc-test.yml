@@ -86,7 +86,7 @@ jobs:
           cd ~/moab
           mkdir build
           cd build
-          cmake -DCMAKE_INSTALL_PREFIX=$HOME/MOAB -DENABLE_HDF5=ON -DENABLE_BLASLAPACK=OFF  -DCMAKE_BUILD_TYPE=Release ..
+          cmake -DCMAKE_INSTALL_PREFIX=$HOME/MOAB -DENABLE_HDF5=ON -DENABLE_NETCDF=ON-DENABLE_BLASLAPACK=OFF  -DCMAKE_BUILD_TYPE=Release ..
           make -j4
           make install
 
