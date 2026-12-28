@@ -16,7 +16,7 @@
 namespace xdg {
 
 // Constructors
-LibMeshManager::LibMeshManager(const libMesh::MeshBase* ptr) {
+LibMeshManager::LibMeshManager(libMesh::MeshBase* ptr) {
   mesh_ = ptr;
 }
 
@@ -287,60 +287,25 @@ void LibMeshManager::map_id_spaces() {
   vertex_id_map_ = IDBlockMapping<MeshID>(vertex_ids);
 }
 
-void LibMeshManager::remap_subdomains(const std::unordered_map<MeshID, MeshID>& element_mapping) {
-  reset();
-  num_elements_ = mesh()->n_active_elem();
+void LibMeshManager::remap_subdomains(const std::unordered_map<MeshID, MeshID>& element_mapping)
+{
+  this->reset();
 
-    // populate the volumes vector with the unique subdomain IDs from the mapping
-  std::set<MeshID> unique_subdomain_ids;
+  if (element_mapping.size() != mesh()->n_active_elem()) {
+    fatal_error("Element mapping size does not match the number of active elements in the mesh");
+  }
+
+  // add and update the subdomains for various elements in the mesh
   for (const auto& entry : element_mapping) {
-    unique_subdomain_ids.insert(entry.second);
-  }
-  volumes_.assign(unique_subdomain_ids.begin(), unique_subdomain_ids.end());
-
-  // identify all existing explicit sideset IDs in the mesh
-  std::set<MeshID> boundary_ids;
-  auto boundary_info = mesh()->get_boundary_info();
-  for (auto entry : boundary_info.get_sideset_name_map()) {
-    boundary_ids.insert(entry.first);
+    const MeshID element_id = entry.first;
+    const MeshID new_subdomain_id = entry.second;
+    libMesh::Elem *elem = mesh()->elem_ptr(element_id);
+    if (elem) {
+      elem->subdomain_id() = new_subdomain_id;
+    }
   }
 
-  // invert the boundary info sideset map so that we can identify
-  // the elements associated with each sideset
-  for (auto entry : boundary_info.get_sideset_map()) {
-    const libMesh::Elem* other_elem = entry.first->neighbor_ptr(entry.second.first);
-    sideset_face_map_[entry.second.second].push_back(sidepair_id({entry.first, entry.second.first}));
-  }
-
-  // build the amr connectivity map which is used to construct sidepairs
-  // and walk elements correctly
-  build_amr_connectivity_map();
-
-  // search for any implicit sidesets (faces that are the boundary between two
-  // subdomains/volumes)
-  discover_surface_elements();
-
-  // map sidesets to discovered interfaces where possible
-  map_sidesets_to_discovered_interfaces();
-
-  // create surfaces from sidesets and interfaces
-  create_surfaces_from_sidesets_and_interfaces();
-
-  // determine the senses of the surfaces, defines
-  // the mesh-based topology of the geometry
-  determine_surface_senses();
-
-  // create an implicit complement
-  create_implicit_complement();
-
-  // libMesh initialization
-  if (managed_mesh_) {
-    managed_mesh_->prepare_for_use();
-  }
-
-  map_id_spaces();
-
-  check_face_and_element_types();
+  this->init();
 }
 
 MeshID LibMeshManager::determine_element_subdomain(MeshID element) const {

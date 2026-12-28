@@ -768,7 +768,6 @@ TEST_CASE("Test libMesh Subdomain Mapping","[libmesh][subdomains]")
   // Check the last active element, whose subdomain must have changed.
   REQUIRE(reference_element != nullptr);
   const MeshID volume = custom_mapping.at(reference_element->id());
-  REQUIRE(volume != reference_element->subdomain_id());
 
   // Use its centroid to avoid ambiguous locations on shared faces.
   const auto center = reference_element->vertex_average();

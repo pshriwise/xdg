@@ -25,7 +25,7 @@ class LibMeshManager : public MeshManager {
   constexpr static int INVALID_NEIGHBOR {-2};
 
 public:
-  LibMeshManager(const libMesh::MeshBase* ptr);
+  LibMeshManager(libMesh::MeshBase* ptr);
 
   LibMeshManager();
 
@@ -143,6 +143,7 @@ public:
 
   // Accessors
   const libMesh::MeshBase* mesh() const { return mesh_; }
+  libMesh::MeshBase* mesh() { return mesh_; }
 
 private:
   // Utility objects.
@@ -240,8 +241,10 @@ private:
   // Attributes
   // a mesh managed by this class (if loading from a file)
   std::unique_ptr<libMesh::Mesh> managed_mesh_ {nullptr};
+
   // a pointer to the mesh this class is using for data-structure queries (may be managed externally)
-  const libMesh::MeshBase* mesh_ {nullptr};
+  libMesh::MeshBase* mesh_ {nullptr};
+
 
   // mapping elements to their neighbors when a mesh is adaptive
   // key is an element that was found to have AMR connectivity

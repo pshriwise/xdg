@@ -237,8 +237,8 @@ MeshManager::next_element(MeshID current_element,
           const auto subelement_face_accessor = ElementFaceAccessor::create(this, subelement);
           const auto sub_result = intersect_elem_face(r, u, *subelement_face_accessor, adjacent_face, -1e-10, true);
           if (sub_result.hit) {
-            candidates.push_back({subelement, 
-                                  sub_result.distance, 
+            candidates.push_back({subelement,
+                                  sub_result.distance,
                                   sub_result.exiting_dot});
           }
         }
@@ -348,7 +348,7 @@ MeshManager::surface_bounding_box(MeshID surface) const
   return bb;
 }
 
-std::pair<MeshID, int> 
+std::pair<MeshID, int>
 MeshManager::adjacent_subelement(MeshID element, int face, int subface_idx) const
 {
   fatal_error("'adjacent_subelement' has not been implemented for this mesh manager!");
