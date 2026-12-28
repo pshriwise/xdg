@@ -751,8 +751,7 @@ TEST_CASE("Test libMesh Subdomain Mapping","[libmesh][subdomains]")
 
   // set the custom mapping in the mesh manager and reinitialize
   // the mesh
-  mesh_manager->set_subdomain_mapping(custom_mapping);
-  mesh_manager->apply_custom_subdomain_mapping();
+  mesh_manager->remap_subdomains(custom_mapping);
   mesh_manager->parse_metadata();
 
   // There should now be 13 volumes including the implicit complement.

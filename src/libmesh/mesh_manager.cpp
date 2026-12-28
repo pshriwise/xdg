@@ -33,6 +33,7 @@ void LibMeshManager::reset() {
   mesh_id_to_sidepair_.clear();
   sidepair_to_mesh_id_.clear();
   sideset_face_map_.clear();
+  amr_conn_map_.clear();
   subdomain_interface_map_.clear();
   sideset_interface_map_.clear();
   sideset_interface_face_map_.clear();
@@ -43,58 +44,6 @@ void LibMeshManager::reset() {
   next_sidepair_id_ = 1;
 }
 
-void LibMeshManager::apply_custom_subdomain_mapping()
-{
-  reset();
-  num_elements_ = mesh()->n_active_elem();
-
-  // populate the volumes vector with the unique subdomain IDs from the mapping
-  std::set<MeshID> unique_subdomain_ids;
-  for (const auto& entry : element_subdomain_map_) {
-    unique_subdomain_ids.insert(entry.second);
-  }
-  volumes_.assign(unique_subdomain_ids.begin(), unique_subdomain_ids.end());
-
-  // identify all existing explicit sideset IDs in the mesh
-  std::set<MeshID> boundary_ids;
-  auto boundary_info = mesh()->get_boundary_info();
-  for (auto entry : boundary_info.get_sideset_name_map()) {
-    boundary_ids.insert(entry.first);
-  }
-
-  // invert the boundary info sideset map so that we can identify
-  // the elements associated with each sideset
-  for (auto entry : boundary_info.get_sideset_map()) {
-    const libMesh::Elem* other_elem = entry.first->neighbor_ptr(entry.second.first);
-    sideset_face_map_[entry.second.second].push_back(sidepair_id({entry.first, entry.second.first}));
-  }
-
-    // search for any implicit sidesets (faces that are the boundary between two
-  // subdomains/volumes)
-  discover_surface_elements();
-
-  // map sidesets to discovered interfaces where possible
-  map_sidesets_to_discovered_interfaces();
-
-  // create surfaces from sidesets and interfaces
-  create_surfaces_from_sidesets_and_interfaces();
-
-  // determine the senses of the surfaces, defines
-  // the mesh-based topology of the geometry
-  determine_surface_senses();
-
-  // create an implicit complement
-  create_implicit_complement();
-
-  // libMesh initialization
-  if (managed_mesh_) {
-    managed_mesh_->prepare_for_use();
-  }
-
-  map_id_spaces();
-
-  check_face_and_element_types();
-}
 
 void LibMeshManager::init() {
   // ensure that the mesh is 3-dimensional, for our use case this is expected
@@ -338,23 +287,64 @@ void LibMeshManager::map_id_spaces() {
   vertex_id_map_ = IDBlockMapping<MeshID>(vertex_ids);
 }
 
-void LibMeshManager::set_subdomain_mapping(const std::unordered_map<MeshID, MeshID>& mapping) {
-  element_subdomain_map_ = mapping;
+void LibMeshManager::remap_subdomains(const std::unordered_map<MeshID, MeshID>& element_mapping) {
+  reset();
+  num_elements_ = mesh()->n_active_elem();
+
+    // populate the volumes vector with the unique subdomain IDs from the mapping
+  std::set<MeshID> unique_subdomain_ids;
+  for (const auto& entry : element_mapping) {
+    unique_subdomain_ids.insert(entry.second);
+  }
+  volumes_.assign(unique_subdomain_ids.begin(), unique_subdomain_ids.end());
+
+  // identify all existing explicit sideset IDs in the mesh
+  std::set<MeshID> boundary_ids;
+  auto boundary_info = mesh()->get_boundary_info();
+  for (auto entry : boundary_info.get_sideset_name_map()) {
+    boundary_ids.insert(entry.first);
+  }
+
+  // invert the boundary info sideset map so that we can identify
+  // the elements associated with each sideset
+  for (auto entry : boundary_info.get_sideset_map()) {
+    const libMesh::Elem* other_elem = entry.first->neighbor_ptr(entry.second.first);
+    sideset_face_map_[entry.second.second].push_back(sidepair_id({entry.first, entry.second.first}));
+  }
+
+  // build the amr connectivity map which is used to construct sidepairs
+  // and walk elements correctly
+  build_amr_connectivity_map();
+
+  // search for any implicit sidesets (faces that are the boundary between two
+  // subdomains/volumes)
+  discover_surface_elements();
+
+  // map sidesets to discovered interfaces where possible
+  map_sidesets_to_discovered_interfaces();
+
+  // create surfaces from sidesets and interfaces
+  create_surfaces_from_sidesets_and_interfaces();
+
+  // determine the senses of the surfaces, defines
+  // the mesh-based topology of the geometry
+  determine_surface_senses();
+
+  // create an implicit complement
+  create_implicit_complement();
+
+  // libMesh initialization
+  if (managed_mesh_) {
+    managed_mesh_->prepare_for_use();
+  }
+
+  map_id_spaces();
+
+  check_face_and_element_types();
 }
 
 MeshID LibMeshManager::determine_element_subdomain(MeshID element) const {
-  // if no custom subdomain element mapping is applied,
-  // then use the subdomain IDs on the mesh object
-  if (!element_subdomain_map_.empty()) {
-    if (element_subdomain_map_.count(element) == 0) {
-      fatal_error("Element {} does not have a subdomain mapping", element);
-    }
-    return element_subdomain_map_.at(element);
-  }
-  // if a custom subdomain element mapping is not applied,
-  // then use the subdomain IDs on the mesh object
-  MeshID subdomain_id = mesh()->elem_ptr(element)->subdomain_id();
-  return subdomain_id;
+  return mesh()->elem_ptr(element)->subdomain_id();
 }
 
 void LibMeshManager::discover_surface_elements() {
@@ -661,15 +651,6 @@ void LibMeshManager::determine_surface_senses() {
 
 std::vector<MeshID>
 LibMeshManager::get_volume_elements(MeshID volume) const {
-  if (!element_subdomain_map_.empty()) {
-    std::vector<MeshID> elements;
-    for (const auto& [element_id, subdomain_id] : element_subdomain_map_) {
-      if (subdomain_id == volume) {
-        elements.push_back(element_id);
-      }
-    }
-    return elements;
-  }
   std::vector<MeshID> elements;
   libMesh::MeshBase::const_element_iterator it =
       mesh()->active_subdomain_elements_begin(volume);
@@ -789,8 +770,8 @@ Sense LibMeshManager::surface_sense(MeshID surface, MeshID volume) const {
 void
 LibMeshManager::build_amr_connectivity_map()
 {
-  // Can early-out if the mesh isn't shrinking the element array 
-  // (allow_renumbering() == false) and the number of elements is 
+  // Can early-out if the mesh isn't shrinking the element array
+  // (allow_renumbering() == false) and the number of elements is
   // equal to the number of active elements.
   if (!mesh()->allow_renumbering() && mesh()->n_active_elem() == mesh()->n_elem()) {
     return;
