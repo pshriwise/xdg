@@ -770,6 +770,7 @@ Sense LibMeshManager::surface_sense(MeshID surface, MeshID volume) const {
 void
 LibMeshManager::build_amr_connectivity_map()
 {
+  amr_conn_map_.clear();
   // Can early-out if the mesh isn't shrinking the element array
   // (allow_renumbering() == false) and the number of elements is
   // equal to the number of active elements.
@@ -777,7 +778,6 @@ LibMeshManager::build_amr_connectivity_map()
     return;
   }
 
-  amr_conn_map_.clear();
   for (const auto *elem : mesh()->active_element_ptr_range()) {
     // Temporary vector of vectors to store neighbors in each face.
     std::vector<std::vector<std::pair<MeshID, int>>> refined_neighbor_ids;
