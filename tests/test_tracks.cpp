@@ -55,7 +55,7 @@ TEST_CASE("Test Intersecting Tracks")
   mm->init(); // this should do nothing
   mm->create_implicit_complement(); // create the implicit complement
   std::shared_ptr<XDG> xdg = std::make_shared<XDG>(mm);
-  REQUIRE(mm->num_volumes() == 1);
+  REQUIRE(mm->num_volumes() == 2);
   REQUIRE(mm->num_surfaces() == 6);
   REQUIRE(mm->num_volume_elements(1) == 12); // should return 12 volumetric elements
 

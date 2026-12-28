@@ -739,13 +739,14 @@ TEST_CASE("Test libMesh Subdomain Mapping","[libmesh][subdomains]")
   size_t num_volume_elements = mesh_manager->num_volume_elements();
   REQUIRE(num_volume_elements == 12000);
 
-  // create an custom mapping of elements to subdomain IDs
-  // with 8 total volumes
+  // Create a custom mapping with 12 total volumes.
   std::unordered_map<MeshID, MeshID> custom_mapping;
+  const libMesh::Elem* reference_element = nullptr;
   for (const auto *elem : mesh_manager->mesh()->active_element_ptr_range()) {
     MeshID elem_id = elem->id();
     MeshID subdomain_id = (elem_id % 12) + 1;
     custom_mapping[elem_id] = subdomain_id;
+    reference_element = elem;
   }
 
   // set the custom mapping in the mesh manager and reinitialize
@@ -754,8 +755,9 @@ TEST_CASE("Test libMesh Subdomain Mapping","[libmesh][subdomains]")
   mesh_manager->apply_custom_subdomain_mapping();
   mesh_manager->parse_metadata();
 
-  // there should now be 9 volumes (including the implicit complement)
+  // There should now be 13 volumes including the implicit complement.
   REQUIRE(mesh_manager->num_volumes() == 13);
+  CHECK(mesh_manager->num_volume_elements() == num_volume_elements);
   for (MeshID vol = 1; vol <= 12; ++vol) {
     REQUIRE(mesh_manager->num_volume_elements(vol) == 1000);
   }
@@ -764,10 +766,18 @@ TEST_CASE("Test libMesh Subdomain Mapping","[libmesh][subdomains]")
   std::shared_ptr<XDG> xdg = std::make_shared<XDG>(mesh_manager);
   xdg->prepare_raytracer();
 
-  // we should be able to find an element in the mesh
-  MeshID element = xdg->find_element({0.0, 0.0, 0.0});
-  REQUIRE(element != ID_NONE);
+  // Check the last active element, whose subdomain must have changed.
+  REQUIRE(reference_element != nullptr);
+  const MeshID volume = custom_mapping.at(reference_element->id());
+  REQUIRE(volume != reference_element->subdomain_id());
 
-  element = xdg->find_element(10, {0.0, 0.0, 0.0});
+  // Use its centroid to avoid ambiguous locations on shared faces.
+  const auto center = reference_element->vertex_average();
+  const Position point {center(0), center(1), center(2)};
+  REQUIRE(xdg->find_element(point) == reference_element->id());
+  REQUIRE(xdg->find_element(volume, point) == reference_element->id());
+
+  const MeshID other_volume = (volume % 12) + 1;
+  MeshID element = xdg->find_element(other_volume, point);
   REQUIRE(element == ID_NONE);
 }

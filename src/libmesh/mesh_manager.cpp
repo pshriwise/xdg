@@ -46,6 +46,8 @@ void LibMeshManager::reset() {
 void LibMeshManager::apply_custom_subdomain_mapping()
 {
   reset();
+  num_elements_ = mesh()->n_active_elem();
+
   // populate the volumes vector with the unique subdomain IDs from the mapping
   std::set<MeshID> unique_subdomain_ids;
   for (const auto& entry : element_subdomain_map_) {
