@@ -1,4 +1,5 @@
 // stl includes
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -7,6 +8,7 @@
 #include <random>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -73,6 +75,48 @@ TEST_CASE("Test MOAB Initialization")
   for (auto volume : mesh_manager->volumes()) {
     REQUIRE(mesh_manager->num_volume_elements(volume) == 0);
   }
+}
+
+TEST_CASE("Test MOAB Reset", "[moab][reset]")
+{
+  auto mesh_manager = std::make_unique<MOABMeshManager>();
+  mesh_manager->load_file("single-tet.h5m");
+  mesh_manager->init();
+  mesh_manager->parse_metadata();
+
+  auto* moab = mesh_manager->moab_interface();
+  const auto direct_access = mesh_manager->mb_direct();
+  moab::Range entities_before;
+  REQUIRE(moab->get_entities_by_handle(0, entities_before) == moab::MB_SUCCESS);
+  REQUIRE_FALSE(mesh_manager->volumes().empty());
+  REQUIRE_FALSE(mesh_manager->surfaces().empty());
+  REQUIRE_FALSE(direct_access->element_data().entity_range.empty());
+  REQUIRE_FALSE(direct_access->vertex_data().vertex_range.empty());
+  const MeshID volume = mesh_manager->volumes().front();
+
+  // Exercise the override through the base interface.
+  MeshManager& base = *mesh_manager;
+  base.reset();
+
+  CHECK(base.volumes().empty());
+  CHECK(base.surfaces().empty());
+  CHECK(base.implicit_complement() == ID_NONE);
+  CHECK_FALSE(base.volume_has_property(volume, PropertyType::MATERIAL));
+  CHECK(direct_access->element_data(VolumeElementType::TET).entity_range.empty());
+  CHECK(direct_access->element_data(VolumeElementType::HEX).entity_range.empty());
+  CHECK(direct_access->vertex_data().vertex_range.empty());
+  CHECK(mesh_manager->moab_interface() == moab);
+  CHECK(mesh_manager->mb_direct() == direct_access);
+
+  moab::Range entities_after;
+  REQUIRE(moab->get_entities_by_handle(0, entities_after) == moab::MB_SUCCESS);
+  CHECK(entities_after == entities_before);
+
+  // Reset is repeatable and direct-access data can be rebuilt from the same mesh.
+  base.reset();
+  direct_access->setup();
+  CHECK(direct_access->element_data().entity_range.size() == 1);
+  CHECK(direct_access->vertex_data().vertex_range.size() == 4);
 }
 
 TEMPLATE_TEST_CASE("Test BVH Build", "[moab][bvh]",
@@ -487,4 +531,66 @@ TEST_CASE("Test Hex Element Walk Jezebel Quads")
     });
   REQUIRE(total_length >= 0.0);
   REQUIRE(total_length <= distance + 1e-6);
+}
+
+TEST_CASE("Test MOAB Subdomain Mapping", "[moab][subdomains]")
+{
+  auto mesh_manager = std::make_shared<MOABMeshManager>();
+  mesh_manager->load_file("regularized_tet_mesh.h5m");
+  mesh_manager->init();
+  mesh_manager->parse_metadata();
+
+  REQUIRE(mesh_manager->num_volumes() == 2);
+  const auto num_elements = mesh_manager->num_volume_elements();
+  REQUIRE(num_elements == 12000);
+
+  // Use indices for assignment so the partition matches libMesh despite
+  // the different native element ID numbering in MOAB.
+  std::unordered_map<MeshID, MeshID> custom_mapping;
+  for (std::size_t index = 0; index < static_cast<std::size_t>(num_elements); ++index) {
+    custom_mapping[mesh_manager->element_id(index)] = (index % 12) + 1;
+  }
+
+  // Select the last element and confirm its volume assignment will change.
+  const MeshID reference_element = mesh_manager->element_id(num_elements - 1);
+  const MeshID volume = custom_mapping.at(reference_element);
+  MeshID original_volume = ID_NONE;
+  for (auto candidate : mesh_manager->volumes()) {
+    const auto elements = mesh_manager->get_volume_elements(candidate);
+    if (std::find(elements.begin(), elements.end(), reference_element) != elements.end()) {
+      original_volume = candidate;
+      break;
+    }
+  }
+  REQUIRE(original_volume != ID_NONE);
+  REQUIRE(volume != original_volume);
+
+  // A tetrahedron centroid is strictly inside the reference element.
+  const auto vertices = mesh_manager->element_vertices(reference_element);
+  REQUIRE(vertices.size() == 4);
+  Position point {0.0, 0.0, 0.0};
+  for (const auto& vertex : vertices) point += vertex;
+  point /= static_cast<double>(vertices.size());
+
+  mesh_manager->remap_subdomains(custom_mapping);
+  mesh_manager->parse_metadata();
+
+  REQUIRE(mesh_manager->num_volumes() == 13);
+  CHECK(mesh_manager->num_volume_elements() == num_elements);
+  for (MeshID subdomain = 1; subdomain <= 12; ++subdomain) {
+    REQUIRE(mesh_manager->num_volume_elements(subdomain) == 1000);
+  }
+  const auto remapped_elements = mesh_manager->get_volume_elements(volume);
+  REQUIRE(std::find(remapped_elements.begin(), remapped_elements.end(), reference_element)
+          != remapped_elements.end());
+
+  auto xdg = std::make_shared<XDG>(mesh_manager);
+  xdg->prepare_raytracer();
+  REQUIRE(xdg->find_element(point) == reference_element);
+  REQUIRE(xdg->find_element(volume, point) == reference_element);
+
+  const MeshID other_volume = (volume % 12) + 1;
+  REQUIRE(xdg->find_element(other_volume, point) == ID_NONE);
+
+  mesh_manager->moab_interface()->write_file("remapped_mesh.h5m");
 }
