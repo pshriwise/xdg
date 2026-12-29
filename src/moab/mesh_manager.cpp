@@ -34,6 +34,207 @@ MOABMeshManager::MOABMeshManager(moab::Interface* mbi) : moab_raw_ptr_(mbi)
   mdam_ = std::make_shared<MBDirectAccess>(mbi);
 };
 
+void MOABMeshManager::reset()
+{
+  MeshManager::reset();
+  volume_id_map_.clear();
+  surface_id_map_.clear();
+  element_volume_ids_.clear();
+  mdam_->clear();
+}
+
+void MOABMeshManager::remap_subdomains(const std::unordered_map<MeshID, MeshID>& element_mapping)
+{
+  // tear down all existing topology sets
+  for (int dim = 0; dim <= 3; dim++) {
+    auto ents = this->_ents_of_dim(dim);
+    this->moab_interface()->delete_entities(ents.data(), ents.size());
+  }
+
+  // remove all triangle faces
+  moab::Range all_triangles;
+  this->moab_interface()->get_entities_by_dimension(0, 2, all_triangles);
+  this->moab_interface()->delete_entities(all_triangles);
+
+  // reset mesh manager data members
+  reset();
+
+  // determine the unique set of volumes in the new mapping
+  std::vector<MeshID> volume_ids;
+  for (const auto& entry : element_mapping) {
+    volume_ids.push_back(entry.second);
+  }
+  std::sort(volume_ids.begin(), volume_ids.end());
+  volume_ids.erase(std::unique(volume_ids.begin(), volume_ids.end()), volume_ids.end());
+
+  // create new MOAB volumes for each unique volume ID
+  for (auto volume_id : volume_ids) {
+    MeshID new_volume_id = create_volume(volume_id);
+  }
+
+  // assign each element to its new volume set based on the element mapping
+  for (const auto& entry : element_mapping) {
+    const MeshID element_id = entry.first;
+    const MeshID new_volume_id = entry.second;
+    auto moab_volume_handle = volume_id_map_.at(new_volume_id);
+    auto element_handle = this->element_handle(element_id);
+    this->moab_interface()->add_entities(moab_volume_handle, &element_handle, 1);
+  }
+
+  remap_surfaces(element_mapping);
+
+  reset();
+  init();
+}
+
+void MOABMeshManager::remap_surfaces(const std::unordered_map<MeshID, MeshID>& element_mapping)
+{
+  using VolumePair = std::pair<moab::EntityHandle, moab::EntityHandle>;
+
+  struct VolumePairHash {
+    std::size_t operator()(const VolumePair& vp) const {
+      return std::hash<moab::EntityHandle>()(vp.first) ^ std::hash<moab::EntityHandle>()(vp.second);
+    }
+  };
+
+  std::unordered_map<VolumePair, moab::EntityHandle, VolumePairHash> interface_surfaces;
+
+  // loop over each element. determine adjacencies to elements in other volume sets
+  // and identify faces that lie on the interface between different volume sets, create new surface sets for them
+  // as they appear
+  for (MeshID volume : this->volumes()) {
+    // gather all elements belonging to this volume
+    moab::EntityHandle volume_handle = volume_id_map_.at(volume);
+    moab::Range volume_elements;
+    this->moab_interface()->get_entities_by_dimension(volume_handle, 3, volume_elements);
+
+    // find faces that lie on the interface between different volume sets
+    for (moab::EntityHandle element_handle : volume_elements) {
+      // get the element's adjacencies
+      moab::Range adjacent_faces;
+      moab::Range adjacent_elements;
+      this->moab_interface()->get_adjacencies(&element_handle, 1, 2, true, adjacent_faces);
+      this->moab_interface()->get_adjacencies(adjacent_faces, 3, true, adjacent_elements, moab::Interface::UNION);
+      // if all adjacent elements are part of this volume, move on
+      if (volume_elements.contains(adjacent_elements)) continue;
+
+      // identify faces that lie on the interface between different volume sets
+      for (moab::EntityHandle adjacent_element_handle : adjacent_elements) {
+        if (std::find(volume_elements.begin(), volume_elements.end(), adjacent_element_handle) != volume_elements.end())
+        continue;
+
+        // determine the volume of the adjacent element
+        MeshID adjacent_volume = element_mapping.at(moab_interface()->id_from_handle(adjacent_element_handle));
+        moab::EntityHandle adjacent_volume_handle = volume_id_map_.at(adjacent_volume);
+
+        // if a surface has already been created for the opposite adjacency,
+        // this face has already been accounted for or will be accounted for
+        // when processing the adjacent element
+        if (interface_surfaces.find({adjacent_volume_handle, volume_handle}) != interface_surfaces.end()) {
+          continue;
+        }
+
+        // this adjacent element is in a different volume, so the face between them is on the interface
+        // create a new triangle for this face and add it to the appropriate surface set
+        std::array<moab::EntityHandle, 2> adj_elements {element_handle, adjacent_element_handle};
+
+        // get the face adjacent to both elements, generated via their shared adjacency
+        moab::Range faces;
+        this->moab_interface()->get_adjacencies(adj_elements.data(), 2, 2, true, faces);
+
+        if (faces.size() != 1) {
+          fatal_error("Expected exactly one face between two adjacent elements, found " + std::to_string(faces.size()));
+        }
+
+        // check for an existing surface handle
+        moab::EntityHandle surface_handle = 0;
+        // check if there is already an interface surface for this element pair
+        if (interface_surfaces.find({volume_handle, adjacent_volume_handle}) != interface_surfaces.end()) {
+          surface_handle = interface_surfaces.at({volume_handle, adjacent_volume_handle});
+        }
+
+        // if no surface set exists, create it
+        if (surface_handle == 0) {
+          MeshID new_surface = create_surface();
+          this->add_surface_to_volume(volume, new_surface, Sense::FORWARD);
+          this->add_surface_to_volume(adjacent_volume, new_surface, Sense::REVERSE);
+          surface_handle = surface_id_map_.at(new_surface);
+          interface_surfaces[{volume_handle, adjacent_volume_handle}] = surface_handle;
+        }
+        // add the new face to the surface set
+        this->moab_interface()->add_entities(surface_handle, faces);
+        _orient_face(element_handle, faces.front());
+      }
+    }
+  }
+
+  // detect faces on the boundary of each volume that are not shared with another volume
+  moab::Range boundary_faces;
+  moab::Range all_elements;
+  moab::Skinner skinner(this->moab_interface());
+  moab_interface()->get_entities_by_dimension(0, 3, all_elements);
+  skinner.find_skin(0, all_elements, 2, boundary_faces, false, true);
+
+  // for each boundary face, determine its adjacent element and the volume it belongs to
+  for (const auto& boundary_face : boundary_faces) {
+    moab::Range adjacent_elements;
+    this->moab_interface()->get_adjacencies(&boundary_face, 1, 3, true, adjacent_elements);
+    if (adjacent_elements.size() != 1) {
+      fatal_error("Expected exactly one adjacent element for a boundary face, found " + std::to_string(adjacent_elements.size()));
+    }
+    moab::EntityHandle adjacent_element = adjacent_elements.front();
+    // determine which volume this element belongs to
+    MeshID element_id = moab_interface()->id_from_handle(adjacent_element);
+    MeshID volume_id = element_mapping.at(element_id);
+    moab::EntityHandle volume_handle = volume_id_map_.at(volume_id);
+
+    if (interface_surfaces.find({volume_handle, ID_NONE}) == interface_surfaces.end()) {
+      MeshID new_surface = create_surface();
+      this->add_surface_to_volume(volume_id, new_surface, Sense::FORWARD);
+      moab::EntityHandle surface_handle = surface_id_map_.at(new_surface);
+      interface_surfaces[{volume_handle, ID_NONE}] = surface_handle;
+    }
+
+    moab::EntityHandle surface = interface_surfaces[{volume_handle, ID_NONE}];
+    this->moab_interface()->add_entities(surface, &boundary_face, 1);
+    _orient_face(adjacent_element, boundary_face);
+  }
+
+  // ensure that any faces not part of a surface interface are removed from the database
+  moab::Range all_faces;
+  this->moab_interface()->get_entities_by_dimension(root_set(), 2, all_faces);
+  for (auto surface : surfaces()) {
+    moab::EntityHandle surface_handle = surface_id_map_.at(surface);
+    // get the faces associated with this surface
+    moab::Range surface_faces;
+    moab_interface()->get_entities_by_dimension(surface_handle, 2, surface_faces);
+    all_faces -= surface_faces;
+  }
+  moab_interface()->delete_entities(all_faces);
+}
+
+void MOABMeshManager::_orient_face(moab::EntityHandle reference_element, moab::EntityHandle face)
+{
+  enum MBSense { UNSET = 0, FORWARD = 1, REVERSE = -1};
+  int side, sense, offset;
+  auto rval = this->moab_interface()->side_number(reference_element, face, side, sense, offset);
+  if (rval != moab::MB_SUCCESS) {
+    fatal_error("Failed to determine side number for face orientation.");
+  }
+
+  if (sense == MBSense::FORWARD) return;
+
+  if (sense != MBSense::REVERSE) {
+    fatal_error("Face orientation is unset for the given reference element.");
+  }
+
+  // if we reach here, the sense must be reverse so we will reverse the winding of the face connectivity
+  std::vector<moab::EntityHandle> connectivity;
+  moab_interface()->get_connectivity(&face, 1, connectivity);
+  std::reverse(connectivity.begin(), connectivity.end());
+  moab_interface()->set_connectivity(face, connectivity.data(), connectivity.size());
+}
+
 void MOABMeshManager::init() {
   // initialize the direct access manager
   this->mb_direct()->setup();
@@ -182,11 +383,42 @@ int MOABMeshManager::num_ents_of_dimension(int dim) const {
   return this->_ents_of_dim(dim).size();
 }
 
-MeshID MOABMeshManager::create_volume() {
+MeshID MOABMeshManager::create_surface(MeshID surface_id) {
+  moab::EntityHandle surface_set;
+  this->moab_interface()->create_meshset(moab::MESHSET_SET, surface_set);
+
+  if (surface_id == ID_NONE) {
+    surface_id = next_surface_id();
+  } else {
+    if (surface_id_map_.find(surface_id) != surface_id_map_.end()) {
+      fatal_error(fmt::format("Surface ID already exists: {}", surface_id));
+    }
+  }
+
+  this->moab_interface()->tag_set_data(global_id_tag_, &surface_set, 1, &surface_id);
+
+  int dim = 2;
+  this->moab_interface()->tag_set_data(geometry_dimension_tag_, &surface_set, 1, &dim);
+
+  this->moab_interface()->tag_set_data(category_tag_, &surface_set, 1, SURFACE_CATEGORY_VALUE);
+
+  surface_id_map_[surface_id] = surface_set;
+  this->surfaces().push_back(surface_id);
+
+  return surface_id;
+}
+
+MeshID MOABMeshManager::create_volume(MeshID volume_id) {
   moab::EntityHandle volume_set;
   this->moab_interface()->create_meshset(moab::MESHSET_SET, volume_set);
 
-  MeshID volume_id = next_volume_id();
+  if (volume_id == ID_NONE) {
+    volume_id = next_volume_id();
+  } else {
+    if (volume_id_map_.find(volume_id) != volume_id_map_.end()) {
+      fatal_error(fmt::format("Volume ID already exists: {}", volume_id));
+    }
+  }
 
   this->moab_interface()->tag_set_data(global_id_tag_, &volume_set, 1, &volume_id);
 

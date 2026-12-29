@@ -35,12 +35,26 @@ public:
 
   MOABMeshManager();
 
+  // Backend methods
+  //! \brief Remap elements based on a provided element-to-subdomain mapping
+  void remap_subdomains(const std::unordered_map<MeshID, MeshID>& element_mapping);
+
+  //! \brief Remap surfaces based on a provided element-to-subdomain mapping
+  void remap_surfaces(const std::unordered_map<MeshID, MeshID>& element_mapping);
+
+  //! \brief Determine the subdomain ID for a given element
+  //! \note Not yet implemented for MOAB.
+  MeshID determine_element_subdomain(MeshID element) const;
+
   // Interface Methods
   MeshLibrary mesh_library() const override { return MeshLibrary::MOAB; }
 
   void load_file(const std::string& filepath);
 
   void init() override;
+
+  //! \brief Clear derived manager state while preserving MOAB entities and tags
+  void reset() override;
 
   // Geometry
   int num_volumes() const override;
@@ -49,7 +63,11 @@ public:
 
   int num_ents_of_dimension(int dim) const override;
 
-  MeshID create_volume() override;
+  MeshID create_surface(MeshID surface_id = ID_NONE);
+
+  MeshID create_volume(MeshID volume_id = ID_NONE) override;
+
+  void _orient_face(moab::EntityHandle reference_element, moab::EntityHandle face);
 
   void add_surface_to_volume(MeshID volume, MeshID surface, Sense sense, bool overwrite=false) override;
 

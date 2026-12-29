@@ -145,8 +145,11 @@ public:
     return Sense::UNSET;
   }
 
-  virtual MeshID create_volume() override {
-    volumes_.push_back(volumes_.size());
+  virtual MeshID create_volume(MeshID volume_id = ID_NONE) override {
+    if (volume_id == ID_NONE) {
+      volume_id = volumes_.size();
+    }
+    volumes_.push_back(volume_id);
     return volumes_.back();
   }
 
@@ -474,7 +477,13 @@ public:
     return Sense::UNSET;
   }
 
-  MeshID create_volume() override { return next_volume_id(); }
+  virtual MeshID create_volume(MeshID volume_id = ID_NONE) override {
+    if (volume_id == ID_NONE) {
+      volume_id = volumes_.size();
+    }
+    volumes_.push_back(volume_id);
+    return volumes_.back();
+  }
 
   void add_surface_to_volume(MeshID volume, MeshID surface, Sense sense, bool overwrite=false) override {
     auto& surfaces = volume_surfaces_map_[volume];

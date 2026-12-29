@@ -133,7 +133,7 @@ public:
 
   std::pair<MeshID, int> adjacent_subelement(MeshID element, int face, int subface_idx) const override;
 
-  MeshID create_volume() override;
+  MeshID create_volume(MeshID volume_id = ID_NONE) override;
 
   void add_surface_to_volume(MeshID volume, MeshID surface, Sense sense, bool overwrite=false) override;
 

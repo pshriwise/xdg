@@ -215,7 +215,7 @@ public:
 
   virtual Sense surface_sense(MeshID surface, MeshID volume) const = 0;
 
-  virtual MeshID create_volume() = 0;
+  virtual MeshID create_volume(MeshID volume_id = ID_NONE) = 0;
 
   virtual void add_surface_to_volume(MeshID volume, MeshID surface, Sense sense, bool overwrite=false) = 0;
 

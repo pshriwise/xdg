@@ -214,9 +214,15 @@ LibMeshManager::get_boundary_face_element(MeshID face) const {
   return ID_NONE;
 }
 
-MeshID LibMeshManager::create_volume() {
-  MeshID next_volume_id = *std::max_element(volumes_.begin(), volumes_.end()) + 1;
-  return next_volume_id;
+MeshID LibMeshManager::create_volume(MeshID volume_id) {
+  if (volume_id == ID_NONE) {
+    volume_id = *std::max_element(volumes_.begin(), volumes_.end()) + 1;
+  } else {
+    if (std::find(volumes_.begin(), volumes_.end(), volume_id) != volumes_.end()) {
+      fatal_error(fmt::format("Volume ID already exists: {}", volume_id));
+    }
+  }
+  return volume_id;
 }
 
 void LibMeshManager::add_surface_to_volume(MeshID volume, MeshID surface, Sense sense, bool overwrite) {
