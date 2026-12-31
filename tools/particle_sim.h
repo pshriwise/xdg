@@ -16,6 +16,7 @@ struct SimulationData {
   uint32_t max_events_ {1000};
   bool verbose_particles_ {false};
   bool implicit_complement_is_graveyard_ {false};
+  Position source_position_ {0.0, 0.0, 0.0};
   std::unordered_map<MeshID, double> cell_tracks;
 };
 
@@ -30,9 +31,9 @@ void log (const std::string& msg, const Params&... fmt_args) {
   write_message(fmt::format(fmt::runtime(msg), fmt_args...));
 }
 
-void initialize() {
+void initialize(const Position& source_position = {0.0, 0.0, 0.0}) {
   // TODO: replace with sampling
-  r_ = {0.0, 0.0, 0.0};
+  r_ = source_position;
   u_ = {1.0, 0.0, 0.0};
 
   volume_ = xdg_->find_volume(r_, u_);
@@ -140,7 +141,7 @@ void transport_particles(SimulationData& sim_data) {
   srand48(42);
   for (uint32_t i = 0; i < sim_data.n_particles_; i++) {
     Particle p {sim_data.xdg_, i, sim_data.max_events_, sim_data.verbose_particles_, sim_data.implicit_complement_is_graveyard_};
-    p.initialize();
+    p.initialize(sim_data.source_position_);
     while (p.alive_) {
       p.surf_dist();
       p.sample_collision_distance(sim_data.mfp_);

@@ -24,6 +24,7 @@ struct WalkElementsContext {
   bool verbose_;
   bool quiet_;
   std::function<void(size_t, int, double, int)> on_particle_complete_ {};
+  std::function<void(MeshID, MeshID, double)> on_element_crossing_ {};
 };
 
 void walk_elements(const WalkElementsContext& context) {
@@ -92,6 +93,10 @@ void walk_elements(const WalkElementsContext& context) {
         } else {
           r += u * exit_distance;
           distance += exit_distance;
+          if (context.on_element_crossing_) {
+            #pragma omp critical
+            context.on_element_crossing_(element, next_element, exit_distance);
+          }
           // if the next element isn't present, move on to the next particle
           element = next_element;
         }
