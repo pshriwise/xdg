@@ -43,7 +43,7 @@ void MOABMeshManager::reset()
   mdam_->clear();
 }
 
-void MOABMeshManager::remap_subdomains(const std::unordered_map<MeshID, MeshID>& element_mapping)
+void MOABMeshManager::remap_element_subdomains(const std::unordered_map<MeshID, MeshID>& element_mapping)
 {
   // tear down all existing topology sets
   for (int dim = 0; dim <= 3; dim++) {

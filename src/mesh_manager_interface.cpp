@@ -62,6 +62,11 @@ MeshManager::create_implicit_complement()
   return ipc_volume;
 }
 
+void MeshManager::remap_element_subdomains(const std::unordered_map<MeshID, MeshID>& element_mapping)
+{
+  fatal_error("Element remapping is not supported for this mesh manager");
+}
+
 MeshID
 MeshManager::next_volume_id() const {
   if (volumes().empty()) return 1;

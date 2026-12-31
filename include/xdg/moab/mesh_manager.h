@@ -37,14 +37,10 @@ public:
 
   // Backend methods
   //! \brief Remap elements based on a provided element-to-subdomain mapping
-  void remap_subdomains(const std::unordered_map<MeshID, MeshID>& element_mapping);
+  void remap_element_subdomains(const std::unordered_map<MeshID, MeshID>& element_mapping) override;
 
   //! \brief Remap surfaces based on a provided element-to-subdomain mapping
   void remap_surfaces(const std::unordered_map<MeshID, MeshID>& element_mapping);
-
-  //! \brief Determine the subdomain ID for a given element
-  //! \note Not yet implemented for MOAB.
-  MeshID determine_element_subdomain(MeshID element) const;
 
   // Interface Methods
   MeshLibrary mesh_library() const override { return MeshLibrary::MOAB; }

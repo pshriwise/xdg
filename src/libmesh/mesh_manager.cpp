@@ -293,7 +293,7 @@ void LibMeshManager::map_id_spaces() {
   vertex_id_map_ = IDBlockMapping<MeshID>(vertex_ids);
 }
 
-void LibMeshManager::remap_subdomains(const std::unordered_map<MeshID, MeshID>& element_mapping)
+void LibMeshManager::remap_element_subdomains(const std::unordered_map<MeshID, MeshID>& element_mapping)
 {
   this->reset();
 
