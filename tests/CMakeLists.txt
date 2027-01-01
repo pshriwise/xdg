@@ -23,6 +23,7 @@ test_walk_elements
 test_tally_segments
 test_mesh_connectivity
 test_regressions
+test_remap
 test_mesh_library_cross_check
 )
 
